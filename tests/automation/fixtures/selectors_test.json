@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "说明": "测试专用配置：只改网址和节奏，其余选择器沿用程序自带的那份，用来验证用户覆盖文件的合并逻辑。",
+  "urls": {
+    "live_console": "__LIVE_CONSOLE_URL__",
+    "login_keywords": ["logged_out", "login"]
+  },
+  "timeout_ms": 3000,
+  "click_delay_sec": [0, 0]
+}

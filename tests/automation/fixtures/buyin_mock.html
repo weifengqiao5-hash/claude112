@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>巨量百应直播中控台（模拟页面）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft YaHei", sans-serif; background: #f5f6f7; color: #1f2329; }
+  [hidden] { display: none !important; }
+  #controlView { padding: 16px 24px; }
+  header { display: flex; align-items: center; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; }
+  .toolbar { margin: 16px 0; display: flex; gap: 12px; align-items: center; }
+  button { cursor: pointer; border: 1px solid #c9cdd4; background: #fff; border-radius: 4px; padding: 6px 14px; }
+  button:hover { border-color: #3370ff; color: #3370ff; }
+  #addBtn { background: #3370ff; color: #fff; border-color: #3370ff; }
+  #liveList { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+  .goodsItem_mock { background: #fff; border: 1px solid #e5e6eb; border-radius: 6px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .goodsAction_mock { display: flex; gap: 8px; }
+  .goodsName { font-weight: 600; }
+  .sellingPoint { color: #d4380d; margin-left: 8px; font-size: 13px; }
+  .auxo-modal-content { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 640px; max-height: 80vh; overflow: auto; background: #fff; border-radius: 8px; box-shadow: 0 8px 32px rgba(0,0,0,.2); padding: 20px 24px; z-index: 10; }
+  .mask { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 9; }
+  [role="tablist"] { display: flex; gap: 8px; margin: 12px 0; border-bottom: 1px solid #e5e6eb; }
+  [role="tab"] { border: none; border-bottom: 2px solid transparent; background: none; border-radius: 0; }
+  [role="tab"][aria-selected="true"] { color: #3370ff; border-bottom-color: #3370ff; }
+  .sourceList { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto; }
+  .sourceList .goodsItem_mock { border: none; border-bottom: 1px solid #f0f1f2; border-radius: 0; }
+  .modalActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  #loginView { max-width: 420px; margin: 80px auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 8px; padding: 32px; text-align: center; }
+  #explainBanner { position: fixed; right: 24px; bottom: 24px; background: #1f2329; color: #fff; padding: 10px 16px; border-radius: 6px; z-index: 20; }
+</style>
+</head>
+<body>
+<div id="loginView" hidden>
+  <h1>巨量百应</h1>
+  <p>请使用抖音 App 扫码登录</p>
+  <button type="button">扫码登录</button>
+</div>
+
+<div id="controlView" class="goodsPanel_mock">
+  <header>
+    <h1>直播中控台（模拟）</h1>
+    <span id="liveState">未开播</span>
+  </header>
+  <div class="toolbar">
+    <button id="addBtn" type="button">添加商品</button>
+    <span id="hint"></span>
+  </div>
+  <div id="liveList" aria-label="直播商品列表"></div>
+</div>
+
+<div id="explainBanner" hidden></div>
+
+<div id="addModal" class="auxo-modal-content" role="dialog" aria-label="添加直播商品" hidden>
+  <h2>添加直播商品</h2>
+  <div role="tablist">
+    <button type="button" role="tab" data-source="selection_cart" aria-selected="true">选品车</button>
+    <button type="button" role="tab" data-source="recent" aria-selected="false">最近添加的全部商品</button>
+    <button type="button" role="tab" data-source="showcase" aria-selected="false">橱窗商品</button>
+  </div>
+  <div id="sourceList" class="sourceList"></div>
+  <div class="modalActions">
+    <button type="button" id="cancelAdd">取消</button>
+    <button type="button" id="nextBtn" hidden>下一步</button>
+    <button type="button" id="confirmAdd">确认添加</button>
+  </div>
+</div>
+
+<div id="deleteModal" class="auxo-modal-content" role="dialog" aria-label="删除商品" hidden>
+  <h2>确定删除这个商品吗？</h2>
+  <div class="modalActions">
+    <button type="button" id="cancelDelete">取消</button>
+    <button type="button" id="confirmDelete">确定</button>
+  </div>
+</div>
+
+<div id="sellingPointModal" class="auxo-modal-content" role="dialog" aria-label="设置卖点" hidden>
+  <h2>设置卖点</h2>
+  <input id="sellingPointInput" type="text" placeholder="请输入卖点" maxlength="15">
+  <div class="modalActions">
+    <button type="button" id="cancelSellingPoint">取消</button>
+    <button type="button" id="saveSellingPoint">保存</button>
+  </div>
+</div>
+
+<script>
+  const SOURCE_PRODUCTS = {
+    selection_cart: [
+      "选品车商品 A", "选品车商品 B", "选品车商品 C",
+      "选品车商品 D", "选品车商品 E", "选品车商品 F"
+    ],
+    recent: ["最近添加商品 A", "最近添加商品 B", "最近添加商品 C", "最近添加商品 D"],
+    showcase: ["橱窗商品 A", "橱窗商品 B", "橱窗商品 C", "橱窗商品 D", "橱窗商品 E"]
+  };
+
+  const loginView = document.getElementById("loginView");
+  const controlView = document.getElementById("controlView");
+  const liveList = document.getElementById("liveList");
+  const explainBanner = document.getElementById("explainBanner");
+  const addModal = document.getElementById("addModal");
+  const sourceList = document.getElementById("sourceList");
+  const liveState = document.getElementById("liveState");
+  const hint = document.getElementById("hint");
+  const deleteModal = document.getElementById("deleteModal");
+  const sellingPointModal = document.getElementById("sellingPointModal");
+  const sellingPointInput = document.getElementById("sellingPointInput");
+
+  let currentSource = "selection_cart";
+  let liveProducts = [];
+  let pendingDelete = null;
+  let pendingSellingPoint = null;
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  function renderSource() {
+    sourceList.innerHTML = "";
+    for (const name of SOURCE_PRODUCTS[currentSource]) {
+      const row = document.createElement("div");
+      row.className = "goodsItem_mock";
+      row.innerHTML = '<label><input type="checkbox" value="' + escapeHtml(name) + '"> ' +
+        '<span>' + escapeHtml(name) + '</span></label>';
+      sourceList.appendChild(row);
+    }
+    for (const tab of document.querySelectorAll('[role="tab"]')) {
+      tab.setAttribute("aria-selected", String(tab.dataset.source === currentSource));
+    }
+  }
+
+  function renderLive() {
+    liveList.innerHTML = "";
+    liveProducts.forEach((product, offset) => {
+      const row = document.createElement("div");
+      row.className = "goodsItem_mock";
+      row.dataset.index = String(offset + 1);
+      const point = product.sellingPoint
+        ? '<span class="sellingPoint">卖点：' + escapeHtml(product.sellingPoint) + '</span>'
+        : "";
+      row.innerHTML =
+        '<div class="goodsInfo"><span class="goodsName">' + escapeHtml(product.name) + '</span>' +
+        point + '</div>' +
+        '<div class="goodsAction_mock">' +
+        '<button type="button" class="explainBtn">' + (product.explaining ? "取消讲解" : "讲解") + '</button>' +
+        '<button type="button" class="deleteBtn">删除</button>' +
+        '<button type="button" class="spBtn">卖点</button>' +
+        '</div>';
+      liveList.appendChild(row);
+    });
+  }
+
+  function toggleExplain(index) {
+    const wasExplaining = liveProducts[index].explaining;
+    liveProducts.forEach((product) => { product.explaining = false; });
+    if (!wasExplaining) {
+      liveProducts[index].explaining = true;
+      explainBanner.textContent = "正在讲解：" + liveProducts[index].name;
+      explainBanner.hidden = false;
+    } else {
+      explainBanner.hidden = true;
+    }
+    renderLive();
+  }
+
+  document.getElementById("addBtn").addEventListener("click", () => {
+    renderSource();
+    addModal.hidden = false;
+  });
+
+  document.getElementById("cancelAdd").addEventListener("click", () => {
+    addModal.hidden = true;
+    sourceList.innerHTML = "";
+  });
+
+  document.querySelectorAll('[role="tab"]').forEach((tab) => {
+    tab.addEventListener("click", () => {
+      currentSource = tab.dataset.source;
+      renderSource();
+    });
+  });
+
+  document.getElementById("confirmAdd").addEventListener("click", () => {
+    const checked = Array.from(sourceList.querySelectorAll('input[type="checkbox"]:checked'))
+      .map((box) => box.value);
+    for (const name of checked) {
+      liveProducts.push({ name: name, sellingPoint: "", explaining: false });
+    }
+    addModal.hidden = true;
+    sourceList.innerHTML = "";
+    renderLive();
+    hint.textContent = "已添加 " + checked.length + " 个商品";
+  });
+
+  liveList.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) { return; }
+    const row = button.closest(".goodsItem_mock");
+    const index = Number(row.dataset.index) - 1;
+    if (button.classList.contains("explainBtn")) {
+      toggleExplain(index);
+    } else if (button.classList.contains("deleteBtn")) {
+      pendingDelete = index;
+      deleteModal.hidden = false;
+    } else if (button.classList.contains("spBtn")) {
+      pendingSellingPoint = index;
+      sellingPointInput.value = liveProducts[index].sellingPoint;
+      sellingPointModal.hidden = false;
+    }
+  });
+
+  document.getElementById("confirmDelete").addEventListener("click", () => {
+    if (pendingDelete !== null) {
+      liveProducts.splice(pendingDelete, 1);
+      pendingDelete = null;
+      renderLive();
+    }
+    deleteModal.hidden = true;
+  });
+
+  document.getElementById("cancelDelete").addEventListener("click", () => {
+    pendingDelete = null;
+    deleteModal.hidden = true;
+  });
+
+  document.getElementById("saveSellingPoint").addEventListener("click", () => {
+    if (pendingSellingPoint !== null) {
+      liveProducts[pendingSellingPoint].sellingPoint = sellingPointInput.value;
+      pendingSellingPoint = null;
+      renderLive();
+    }
+    sellingPointModal.hidden = true;
+  });
+
+  document.getElementById("cancelSellingPoint").addEventListener("click", () => {
+    pendingSellingPoint = null;
+    sellingPointModal.hidden = true;
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      addModal.hidden = true;
+      deleteModal.hidden = true;
+      sellingPointModal.hidden = true;
+    }
+  });
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("state") === "logged_out") {
+    loginView.hidden = false;
+    controlView.hidden = true;
+    liveState.textContent = "未登录";
+  }
+</script>
+</body>
+</html>

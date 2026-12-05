@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "verified": false,
+  "说明": "巨量百应直播中控台的网址、按钮文字和页面元素。抖音改版时，把需要修改的项写进 数据目录/selectors.json 即可覆盖这里的同名项，不用重新打包。",
+  "timeout_ms": 15000,
+  "click_delay_sec": [0.3, 0.8],
+  "urls": {
+    "live_console": "https://buyin.jinritemai.com/dashboard/live/control",
+    "login_keywords": ["douyinec.com", "/mpa/account/login", "passport", "sso"]
+  },
+  "login": {
+    "indicator": {"text": "扫码登录"},
+    "logged_in_marker": {"css": "[class^=\"goodsPanel\"]"}
+  },
+  "add_product": {
+    "open_button": {"role": "button", "name_regex": "添加(直播)?商品"},
+    "dialog": {"role": "dialog", "text_regex": "添加"},
+    "source_tabs": {
+      "selection_cart": {"role": "tab", "name_regex": "选品车"},
+      "recent": {"role": "tab", "name_regex": "最近添加"},
+      "showcase": {"role": "tab", "name_regex": "橱窗"}
+    },
+    "items": {"css": "div[class^=\"goodsItem\"]:visible"},
+    "item_checkbox": {"css": "input[type=\"checkbox\"]"},
+    "next_button": {"role": "button", "name_regex": "下一步"},
+    "confirm_button": {"role": "button", "name_regex": "确认添加|确定添加|确定"},
+    "success_toast": {"text": "添加成功"}
+  },
+  "live_products": {
+    "items": {"css": "div[class^=\"goodsItem\"]:visible"},
+    "item_action_area": {"css": "div[class^=\"goodsAction\"]"},
+    "explain_button": {"css": "button", "text_regex": "讲解"},
+    "explain_cancel_text": "取消讲解",
+    "delete_button": {"css": "button", "text_regex": "删除|移除|下架"},
+    "delete_dialog": {"role": "dialog"},
+    "delete_confirm_button": {"role": "button", "name_regex": "确定|确认|下架"},
+    "selling_point_button": {"css": "button", "text_regex": "卖点|编辑"},
+    "selling_point_input": {"placeholder_regex": "卖点"},
+    "selling_point_save": {"role": "button", "name_regex": "保存|确定"},
+    "selling_point_limit": 15
+  }
+}
