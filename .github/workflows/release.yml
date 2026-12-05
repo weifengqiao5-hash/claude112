@@ -1,0 +1,81 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "可选版本号（例如 v0.1.0，留空则自动读取项目版本号）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: 打包 Windows 免安装版
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
+
+      - name: 安装依赖与图标工具（Pillow 仅构建期使用）
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt pillow
+
+      - name: 使用 PyInstaller 打包
+        run: pyinstaller --clean --noconfirm packaging/xiaotudou.spec
+
+      - name: 冒烟测试、校验产物并生成发布压缩包
+        id: pack
+        env:
+          PYTHONUTF8: "1"
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: pwsh
+        run: |
+          $ver = ""
+          if ($env:REF_TYPE -eq "tag") {
+            $ver = $env:REF_NAME
+          } elseif ($env:INPUT_VERSION -ne "") {
+            $ver = $env:INPUT_VERSION
+          }
+          if ($ver -ne "") {
+            python tools/package_release.py --version "$ver" --output-dir dist
+          } else {
+            python tools/package_release.py --output-dir dist
+          }
+
+      - name: 上传构建产物（Artifact）
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaotudou-windows-${{ steps.pack.outputs.version }}
+          path: ${{ steps.pack.outputs.zip_path }}
+          if-no-files-found: error
+
+      - name: 标签触发时发布 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          ZIP_PATH: ${{ steps.pack.outputs.zip_path }}
+        shell: pwsh
+        run: |
+          gh release view "$env:TAG_NAME" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:TAG_NAME" "$env:ZIP_PATH" --clobber
+          } else {
+            gh release create "$env:TAG_NAME" "$env:ZIP_PATH" --title "小土豆 $env:TAG_NAME" --generate-notes
+          }
