@@ -1,0 +1,16 @@
+[project]
+name = "xiaotudou"
+version = "0.1.0"
+description = "小土豆：抖音直播带货辅助工具（自用）"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["browser: 需要真实浏览器（Playwright chromium）的测试"]
