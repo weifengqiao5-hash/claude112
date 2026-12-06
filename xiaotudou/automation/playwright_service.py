@@ -38,6 +38,10 @@ from playwright.sync_api import (
 )
 
 from ..config import data_dir, logs_dir, profiles_dir
+from ..features.popup import PopupCursor, PopupPlan
+from ..features.reply import Comment, ReplyGroup, ReplyState, compose_reply
+from ..features.sorting import ProductInfo, SortPlan, extract_metric, pins_needed, target_order
+from ..features.speech import SpeechGroup, SpeechState, render, uses_online
 from ..models import Account, ProductSource
 from .api import (
     AutomationError,
@@ -90,16 +94,22 @@ def _safe_filename(text: str) -> str:
     return cleaned or "screenshot"
 
 
-class _AutoPopup:
-    """一个账号正在运行的自动讲解循环。只在后台线程里读写，锁只保护字典本身。"""
+_KIND_LABELS = {"popup": "商品弹窗", "sort": "自动排序", "reply": "智能客服", "speech": "自动场控"}
 
-    def __init__(self, account_id: str, indices: list[int], interval_sec: float) -> None:
+
+class _Job:
+    """一个账号正在运行的循环任务（弹窗 / 排序 / 自动回复 / 场控）。
+
+    只在后台线程里读写，锁只保护字典本身。state 放各功能自己的运行状态。
+    """
+
+    def __init__(self, kind: str, account_id: str, label: str, state: Any, first_delay: float = 0.0) -> None:
+        self.kind = kind
         self.account_id = account_id
-        self.indices = indices
-        self.interval_sec = interval_sec
+        self.label = label
+        self.state = state
         self.stop = threading.Event()
-        self.cursor = 0
-        self.next_due = time.monotonic()
+        self.next_due = time.monotonic() + first_delay
         self.failures = 0
 
 
@@ -152,7 +162,8 @@ class PlaywrightAutomationService:
         self._pages: dict[str, Page] = {}
         self._accounts: dict[str, Account] = {}
         self._closed: set[str] = set()
-        self._auto: dict[str, _AutoPopup] = {}
+        self._auto: dict[tuple[str, str], _Job] = {}
+        self._announced_online_miss = False
         self._auto_lock = threading.Lock()
 
     # ------------------------------------------------------------------ 生命周期
@@ -202,7 +213,7 @@ class PlaywrightAutomationService:
                 self._ready.set()
 
             while not self._stopping:
-                self._run_due_popups()
+                self._run_due_jobs()
                 try:
                     task, future = self._tasks.get(timeout=0.5)
                 except queue.Empty:
@@ -292,9 +303,47 @@ class PlaywrightAutomationService:
         return self._submit(lambda: self._stop_auto_popup(account_id))
 
     def is_auto_popup_running(self, account_id: str) -> bool:
+        return self._job_running("popup", account_id)
+
+    def start_popup_plan(self, account_id: str, plan: PopupPlan) -> Future[None]:
+        return self._submit(lambda: self._start_popup_plan(account_id, plan))
+
+    def popup_description(self, account_id: str) -> str:
         with self._auto_lock:
-            popup = self._auto.get(account_id)
-            return popup is not None and not popup.stop.is_set()
+            job = self._auto.get(("popup", account_id))
+            return job.label if job is not None and not job.stop.is_set() else ""
+
+    def start_auto_sort(self, account_id: str, plan: SortPlan) -> Future[None]:
+        return self._submit(lambda: self._start_auto_sort(account_id, plan))
+
+    def stop_auto_sort(self, account_id: str) -> Future[None]:
+        return self._submit(lambda: self._stop_job("sort", account_id))
+
+    def is_auto_sort_running(self, account_id: str) -> bool:
+        return self._job_running("sort", account_id)
+
+    def start_auto_reply(self, account_id: str, group: ReplyGroup) -> Future[None]:
+        return self._submit(lambda: self._start_auto_reply(account_id, group))
+
+    def stop_auto_reply(self, account_id: str) -> Future[None]:
+        return self._submit(lambda: self._stop_job("reply", account_id))
+
+    def is_auto_reply_running(self, account_id: str) -> bool:
+        return self._job_running("reply", account_id)
+
+    def start_auto_speech(self, account_id: str, group: SpeechGroup) -> Future[None]:
+        return self._submit(lambda: self._start_auto_speech(account_id, group))
+
+    def stop_auto_speech(self, account_id: str) -> Future[None]:
+        return self._submit(lambda: self._stop_job("speech", account_id))
+
+    def is_auto_speech_running(self, account_id: str) -> bool:
+        return self._job_running("speech", account_id)
+
+    def _job_running(self, kind: str, account_id: str) -> bool:
+        with self._auto_lock:
+            job = self._auto.get((kind, account_id))
+            return job is not None and not job.stop.is_set()
 
     # ------------------------------------------------------------------ 账号 / 浏览器
 
@@ -313,9 +362,8 @@ class PlaywrightAutomationService:
 
     def _close_account(self, account_id: str) -> None:
         with self._auto_lock:
-            popup = self._auto.pop(account_id, None)
-            if popup is not None:
-                popup.stop.set()
+            for key in [key for key in self._auto if key[1] == account_id]:
+                self._auto.pop(key).stop.set()
         self._forget(account_id, close=True)
         self._accounts.pop(account_id, None)
         self._log("已关闭浏览器")
@@ -793,7 +841,7 @@ class PlaywrightAutomationService:
         page = self._require_console_page(account_id)
         self._explain_on_page(page, index, auto=False)
 
-    def _explain_on_page(self, page: Page, index: int, *, auto: bool) -> None:
+    def _explain_on_page(self, page: Page, index: int, *, auto: bool, repop: bool = False) -> None:
         step = f"讲解第 {index} 个商品"
         item = self._find_item(page, "live_products.items", index, step, page)
         if item is None:
@@ -815,11 +863,14 @@ class PlaywrightAutomationService:
             except PlaywrightError:
                 current = ""
             if cancel_text in current:
-                if auto:
-                    self._log(f"自动讲解：第 {index} 个商品已经在讲解中，跳过")
-                else:
-                    self._log(f"第 {index} 个商品已经在讲解中，不用重复点")
-                return
+                if not repop:
+                    if auto:
+                        self._log(f"自动讲解：第 {index} 个商品已经在讲解中，跳过")
+                    else:
+                        self._log(f"第 {index} 个商品已经在讲解中，不用重复点")
+                    return
+                # 再弹一次：先取消讲解，等按钮变回“讲解”再点，观众端会重新弹出商品卡。
+                self._toggle_explain_off(page, button, cancel_text, step, key)
         try:
             button.click(timeout=self._timeout_ms)
         except PlaywrightTimeoutError:
@@ -829,7 +880,92 @@ class PlaywrightAutomationService:
         self._pause()
         self._log(f"自动讲解：已点击第 {index} 个商品的讲解" if auto else f"讲解第 {index} 个商品")
 
-    # ------------------------------------------------------------------ 自动弹讲解
+    def _toggle_explain_off(self, page: Page, button: Any, cancel_text: str, step: str, key: str) -> None:
+        try:
+            button.click(timeout=self._timeout_ms)
+        except PlaywrightTimeoutError:
+            raise self._fail(page, step, key) from None
+        except PlaywrightError as exc:
+            raise AutomationError(f"{step}时取消讲解失败：{exc}") from exc
+        self._pause()
+        deadline = time.monotonic() + self._timeout_sec
+        while time.monotonic() < deadline:
+            try:
+                if cancel_text not in button.inner_text(timeout=1000):
+                    return
+            except PlaywrightError:
+                pass
+            try:
+                page.wait_for_timeout(200)
+            except PlaywrightError:
+                return
+        raise self._fail(page, f"{step}（等待取消讲解）", key)
+
+    # ------------------------------------------------------------------ 循环任务（公共）
+
+    def _add_job(self, job: _Job) -> None:
+        with self._auto_lock:
+            old = self._auto.get((job.kind, job.account_id))
+            if old is not None:
+                old.stop.set()
+            self._auto[(job.kind, job.account_id)] = job
+
+    def _stop_job(self, kind: str, account_id: str) -> None:
+        with self._auto_lock:
+            job = self._auto.pop((kind, account_id), None)
+        if job is not None:
+            job.stop.set()
+            self._log(f"已停止{_KIND_LABELS[kind]}")
+
+    def _drop_job(self, job: _Job, reason: str) -> None:
+        job.stop.set()
+        with self._auto_lock:
+            if self._auto.get((job.kind, job.account_id)) is job:
+                self._auto.pop((job.kind, job.account_id), None)
+        self._log(f"{_KIND_LABELS[job.kind]}已停止：{reason}")
+
+    def _run_due_jobs(self) -> None:
+        if not self._ready.is_set() or self._fatal:
+            return
+        now = time.monotonic()
+        with self._auto_lock:
+            due = [job for job in self._auto.values() if not job.stop.is_set() and now >= job.next_due]
+        due.sort(key=lambda job: job.next_due)
+        for job in due:
+            if job.stop.is_set():
+                continue
+            page = self._existing_page(job.account_id)
+            if page is None:
+                self._drop_job(job, "浏览器已被关闭")
+                continue
+            try:
+                delay = self._run_job(job, page)
+                job.failures = 0
+            except NotLoggedInError as exc:
+                self._drop_job(job, str(exc))
+                continue
+            except (AutomationError, PlaywrightError) as exc:
+                job.failures += 1
+                self._log(f"{_KIND_LABELS[job.kind]}出错（连续第 {job.failures} 次）：{exc}")
+                if job.failures >= 3:
+                    self._drop_job(job, "连续失败 3 次，请检查页面或重新登录")
+                    continue
+                delay = 5.0
+            job.next_due = time.monotonic() + delay
+
+    def _run_job(self, job: _Job, page: Page) -> float:
+        """执行一次循环任务，返回距离下次执行的秒数。"""
+        if job.kind == "popup":
+            return self._popup_tick(job.state, page)
+        if job.kind == "sort":
+            plan: SortPlan = job.state
+            self._sort_once(page, plan)
+            return float(random.randint(plan.min_sec, plan.max_sec))
+        if job.kind == "reply":
+            return self._reply_tick(job.state, page)
+        return self._speech_tick(job.state, page)
+
+    # ------------------------------------------------------------------ 商品弹窗
 
     def _start_auto_popup(self, account_id: str, indices: list[int], interval_sec: int) -> None:
         if not indices:
@@ -837,54 +973,284 @@ class PlaywrightAutomationService:
         if interval_sec < 1:
             raise AutomationError("自动讲解的间隔至少 1 秒")
         self._require_console_page(account_id)
-        with self._auto_lock:
-            old = self._auto.get(account_id)
-            if old is not None:
-                old.stop.set()
-            popup = _AutoPopup(account_id, list(indices), float(interval_sec))
-            self._auto[account_id] = popup
+        plan = PopupPlan.sequence(list(indices), 1, interval_sec, interval_sec)
+        self._add_job(_Job("popup", account_id, plan.describe(), PopupCursor(plan)))
         self._log(f"开始自动讲解：共 {len(indices)} 个商品，每 {interval_sec} 秒一个")
 
-    def _stop_auto_popup(self, account_id: str) -> None:
-        with self._auto_lock:
-            popup = self._auto.pop(account_id, None)
-        if popup is not None:
-            popup.stop.set()
-            self._log("已停止自动讲解")
+    def _start_popup_plan(self, account_id: str, plan: PopupPlan) -> None:
+        try:
+            plan.validate()
+        except ValueError as exc:
+            raise AutomationError(str(exc)) from exc
+        self._require_console_page(account_id)
+        self._add_job(_Job("popup", account_id, plan.describe(), PopupCursor(plan)))
+        self._log(f"开始{plan.describe()}")
 
-    def _run_due_popups(self) -> None:
-        if not self._ready.is_set() or self._fatal:
-            return
-        now = time.monotonic()
-        with self._auto_lock:
-            due = [
-                popup for popup in self._auto.values() if not popup.stop.is_set() and now >= popup.next_due
-            ]
-        for popup in due:
-            if popup.stop.is_set():
-                continue
-            page = self._existing_page(popup.account_id)
-            if page is None:
-                self._log("浏览器已被关闭，自动讲解已停止")
-                with self._auto_lock:
-                    self._auto.pop(popup.account_id, None)
-                continue
-            index = popup.indices[popup.cursor % len(popup.indices)]
+    def _stop_auto_popup(self, account_id: str) -> None:
+        self._stop_job("popup", account_id)
+
+    def _popup_tick(self, cursor: PopupCursor, page: Page) -> float:
+        index = cursor.current()
+        try:
+            self._explain_on_page(page, index, auto=True, repop=True)
+        finally:
+            # 失败也往下走，免得一直卡在同一个商品上
+            cursor.advance()
+        return cursor.plan.next_delay()
+
+    # ------------------------------------------------------------------ 商品自动排序
+
+    def _start_auto_sort(self, account_id: str, plan: SortPlan) -> None:
+        try:
+            plan.validate()
+        except ValueError as exc:
+            raise AutomationError(str(exc)) from exc
+        page = self._require_console_page(account_id)
+        self._sort_once(page, plan)
+        delay = float(random.randint(plan.min_sec, plan.max_sec))
+        self._add_job(_Job("sort", account_id, plan.key.label, plan, first_delay=delay))
+        self._log(f"已开启自动排序（{plan.key.label}），约 {int(delay)} 秒后再排一次")
+
+    def _all_items(self, page: Page, key: str, step: str) -> Any:
+        """把列表滚到底，让虚拟滚动的商品都加载出来，返回整个列表的 locator。"""
+        items = self._locator(page, self._sel(key), key)
+        try:
+            items.first.wait_for(state="visible", timeout=self._timeout_ms)
+        except PlaywrightTimeoutError:
+            raise self._fail(page, step, key) from None
+        count = items.count()
+        for _ in range(30):
             try:
-                self._explain_on_page(page, index, auto=True)
-                popup.failures = 0
-            except NotLoggedInError as exc:
-                self._log(f"自动讲解已停止：{exc}")
-                with self._auto_lock:
-                    self._auto.pop(popup.account_id, None)
+                items.nth(count - 1).scroll_into_view_if_needed(timeout=1000)
+                page.wait_for_timeout(300)
+            except PlaywrightError:
+                break
+            new_count = items.count()
+            if new_count == count:
+                break
+            count = new_count
+        return items
+
+    def _product_titles(self, items: Any) -> list[str]:
+        texts = [t.strip() for t in items.all_inner_texts()]
+        spec = self._selectors.get("live_products", {}).get("item_title")
+        titles: list[str] = []
+        if isinstance(spec, dict):
+            try:
+                found = [
+                    t.strip()
+                    for t in self._locator(items, spec, "live_products.item_title").all_inner_texts()
+                ]
+            except (PlaywrightError, PageChangedError):
+                found = []
+            if len(found) == len(texts) and all(found):
+                titles = found
+        if not titles:
+            titles = [(t.splitlines() or [""])[0].strip() for t in texts]
+        # 同名商品加上编号，保证每个商品都能被唯一找到
+        seen: dict[str, int] = {}
+        unique = []
+        for title in titles:
+            seen[title] = seen.get(title, 0) + 1
+            unique.append(title if seen[title] == 1 else f"{title}#{seen[title]}")
+        return unique
+
+    def _read_products(self, page: Page) -> tuple[Any, list[ProductInfo]]:
+        items = self._all_items(page, "live_products.items", "读取直播商品数据")
+        texts = items.all_inner_texts()
+        titles = self._product_titles(items)
+        patterns = self._selectors.get("live_products", {}).get("metrics", {})
+        products = []
+        for title, text in zip(titles, texts, strict=False):
+            metrics = {name: extract_metric(text, str(pattern)) for name, pattern in patterns.items()}
+            products.append(ProductInfo(title, metrics))
+        return items, products
+
+    def _sort_once(self, page: Page, plan: SortPlan) -> int:
+        items, products = self._read_products(page)
+        if len(products) < 2:
+            self._log("直播间商品少于 2 个，不用排序")
+            return 0
+        if all(p.metrics.get(plan.key.metric) is None for p in products):
+            raise AutomationError(
+                f"没能从商品卡片上读到“{plan.key.label}”需要的数据。可能是中控台没有显示这一项，"
+                "或者巨量百应改版了，需要更新 selectors.json 里 live_products.metrics 的写法。"
+            )
+        current = [p.key for p in products]
+        target = target_order(products, plan.key, plan.locked)
+        pins = pins_needed(current, target)
+        if not pins:
+            self._log(f"自动排序（{plan.key.label}）：顺序已经是对的，不用调整")
+            return 0
+        self._log(f"自动排序（{plan.key.label}）：需要调整 {len(pins)} 个商品")
+        for key in pins:
+            self._pin_product(page, items, key)
+        final = self._product_titles(items)
+        if final != target:
+            self._log("排序完成，但页面上的顺序和预期不完全一样，可能有商品刚被增删，下次刷新会再调整")
+        else:
+            self._log(f"自动排序完成：共调整 {len(pins)} 个商品")
+        return len(pins)
+
+    def _pin_product(self, page: Page, items: Any, key: str) -> None:
+        titles = self._product_titles(items)
+        if key not in titles:
+            raise AutomationError(f"排序时找不到商品“{key}”，可能刚被删除了")
+        position = titles.index(key)
+        step = f"置顶商品“{key[:12]}”"
+        scope = self._action_scope(items.nth(position))
+        button = self._optional_visible(scope, "live_products.pin_button")
+        if button is None:
+            more = self._optional_visible(scope, "live_products.more_button")
+            if more is None:
+                raise self._fail(page, step, "live_products.pin_button")
+            more.click(timeout=self._timeout_ms)
+            self._pause()
+            button = self._wait_key(page, "live_products.pin_button", step, page).first
+        try:
+            button.click(timeout=self._timeout_ms)
+        except PlaywrightTimeoutError:
+            raise self._fail(page, step, "live_products.pin_button") from None
+        self._pause()
+        deadline = time.monotonic() + self._timeout_sec
+        while time.monotonic() < deadline:
+            if self._product_titles(items)[:1] == [key]:
+                return
+            page.wait_for_timeout(200)
+        raise self._fail(page, f"{step}（等待商品移到第一位）", "live_products.pin_button")
+
+    # ------------------------------------------------------------------ 评论区：读评论、发评论
+
+    def _read_comments(self, page: Page) -> list[Comment]:
+        cfg = self._selectors.get("comments", {})
+        key = "comments.items"
+        items = self._locator(page, self._sel(key), key)
+        count = items.count()
+        if count == 0:
+            return []
+        last = int(cfg.get("read_last", 30))
+        start = max(0, count - last)
+        nick_spec, content_spec = cfg.get("nickname"), cfg.get("content")
+        comments = []
+        for i in range(start, count):
+            item = items.nth(i)
+            try:
+                nickname = self._first_text(item, nick_spec, "comments.nickname")
+                content = self._first_text(item, content_spec, "comments.content")
+                if not content:
+                    text = item.inner_text(timeout=2000).strip()
+                    nickname, _, content = text.partition("：") if "：" in text else ("", "", text)
+            except PlaywrightError:
                 continue
+            nickname = nickname.strip().rstrip("：:").strip()
+            if content.strip():
+                comments.append(Comment(nickname, content.strip()))
+        return comments
+
+    def _first_text(self, root: Any, spec: Any, key: str) -> str:
+        if not isinstance(spec, dict):
+            return ""
+        locator = self._locator(root, spec, key)
+        if locator.count() == 0:
+            return ""
+        return locator.first.inner_text(timeout=2000).strip()
+
+    def _send_comment(self, page: Page, text: str) -> None:
+        limit = int(self._selectors.get("comments", {}).get("max_length", 50))
+        if len(text) > limit:
+            raise AutomationError(f"这句话有 {len(text)} 个字，超过了 {limit} 个字，请删减：{text[:12]}…")
+        box = self._wait_key(page, "comments.input", "找到评论输入框", page).first
+        try:
+            box.fill(text, timeout=self._timeout_ms)
+        except PlaywrightTimeoutError:
+            raise self._fail(page, "填写评论", "comments.input") from None
+        self._pause()
+        send = self._optional_visible(page, "comments.send_button")
+        try:
+            if send is not None:
+                send.click(timeout=self._timeout_ms)
+            else:
+                box.press("Enter", timeout=self._timeout_ms)
+        except PlaywrightError as exc:
+            raise self._fail(page, "发送评论", "comments.send_button") from exc
+        self._pause()
+
+    def _read_online(self, page: Page) -> str | None:
+        cfg = self._selectors.get("live_stats", {})
+        spec, pattern = cfg.get("online"), str(cfg.get("online_regex", r"([0-9.]+\s*万?)"))
+        if not isinstance(spec, dict):
+            return None
+        try:
+            locator = self._locator(page, spec, "live_stats.online").first
+            if not locator.is_visible():
+                return None
+            for target in (locator, locator.locator("xpath=..")):
+                match = re.search(pattern, target.inner_text(timeout=2000))
+                if match:
+                    return (match[1] if match.groups() else match[0]).strip()
+        except (PlaywrightError, PageChangedError):
+            return None
+        return None
+
+    # ------------------------------------------------------------------ 关键词自动回复
+
+    def _start_auto_reply(self, account_id: str, group: ReplyGroup) -> None:
+        try:
+            group.validate()
+        except ValueError as exc:
+            raise AutomationError(str(exc)) from exc
+        page = self._require_console_page(account_id)
+        self._wait_key(page, "comments.input", "找到评论输入框", page)
+        state = ReplyState(group)
+        state.new_comments(self._read_comments(page))  # 记住已有评论，不回复旧评论
+        self._add_job(_Job("reply", account_id, group.name, state, first_delay=self._poll_sec()))
+        self._log(f"已开启智能客服（{group.name}，共 {len(group.rules())} 条话术），开始盯评论区")
+
+    def _poll_sec(self) -> float:
+        return max(1.0, float(self._selectors.get("comments", {}).get("poll_sec", 3)))
+
+    def _reply_tick(self, state: ReplyState, page: Page) -> float:
+        fresh = state.new_comments(self._read_comments(page))
+        picked = state.pick(fresh)
+        if picked is None:
+            return self._poll_sec()
+        comment, rule = picked
+        text = compose_reply(rule, comment.nickname, state.group.mention_user)
+        self._send_comment(page, text)
+        state.mark_replied(comment, rule, text)
+        who = comment.nickname or "观众"
+        self._log(f"智能客服：回复【{who}】“{comment.content[:20]}” → {text}")
+        if rule.popup_index is not None:
+            try:
+                self._explain_on_page(page, rule.popup_index, auto=True, repop=True)
             except AutomationError as exc:
-                popup.failures += 1
-                self._log(f"自动讲解第 {index} 个商品失败（连续第 {popup.failures} 次）：{exc}")
-                if popup.failures >= 3:
-                    self._log("自动讲解连续失败 3 次，已停止，请检查页面或重新登录")
-                    with self._auto_lock:
-                        self._auto.pop(popup.account_id, None)
-                    continue
-            popup.cursor += 1
-            popup.next_due = time.monotonic() + popup.interval_sec
+                self._log(f"智能客服：弹出第 {rule.popup_index} 个商品失败：{exc}")
+        return self._poll_sec()
+
+    # ------------------------------------------------------------------ 自动文字场控
+
+    def _start_auto_speech(self, account_id: str, group: SpeechGroup) -> None:
+        try:
+            group.validate()
+        except ValueError as exc:
+            raise AutomationError(str(exc)) from exc
+        page = self._require_console_page(account_id)
+        self._wait_key(page, "comments.input", "找到评论输入框", page)
+        state = SpeechState(group)
+        self._add_job(_Job("speech", account_id, group.name, state))
+        self._log(f"已开启自动场控（{group.name}，共 {len(state.lines)} 句话术）")
+
+    def _speech_tick(self, state: SpeechState, page: Page) -> float:
+        if state.due():
+            line = state.next_line()
+            online = self._read_online(page) if uses_online(line) else None
+            if uses_online(line) and online is None and not self._announced_online_miss:
+                self._announced_online_miss = True
+                self._log("没读到在线人数，{人数} 先用“很多”代替。可以在 selectors.json 的 live_stats 里调整")
+            text = render(line, online=online, rng=state.rng)
+            self._send_comment(page, text)
+            state.schedule_next()
+            self._log(f"自动场控：{text}")
+        elif state.resting:
+            self._log(f"自动场控：休息中，约 {int(state.next_due - time.monotonic()) // 60 + 1} 分钟后继续")
+        return max(0.5, state.next_due - time.monotonic())

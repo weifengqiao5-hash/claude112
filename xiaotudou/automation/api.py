@@ -14,6 +14,10 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from typing import Protocol
 
+from ..features.popup import PopupPlan
+from ..features.reply import ReplyGroup
+from ..features.sorting import SortPlan
+from ..features.speech import SpeechGroup
 from ..models import Account, ProductSource
 
 LogFn = Callable[[str], None]
@@ -80,3 +84,42 @@ class AutomationService(Protocol):
 
     def is_auto_popup_running(self, account_id: str) -> bool:
         """同步方法，界面刷新按钮状态用，必须立刻返回。"""
+
+    def start_popup_plan(self, account_id: str, plan: PopupPlan) -> Future[None]:
+        """按弹窗计划（单品弹窗 / 循环弹窗 / 自动过品）循环弹商品，直到 stop_auto_popup。
+        和 start_auto_popup 共用同一个开关：一个账号同时只跑一个弹窗计划，重复调用会替换旧的。
+        商品已经在讲解中时，会先取消讲解再重新讲解，让观众端重新弹出商品卡。"""
+
+    def popup_description(self, account_id: str) -> str:
+        """同步方法：正在运行的弹窗计划的一句话说明，没在跑返回空字符串。"""
+
+    # ---- 商品自动排序 ----
+    def start_auto_sort(self, account_id: str, plan: SortPlan) -> Future[None]:
+        """立刻排一次序，然后按 plan 的刷新间隔反复排序，直到 stop_auto_sort。
+        Future 在第一次排序完成后完成（第一次失败就放异常，不会进入循环）。"""
+
+    def stop_auto_sort(self, account_id: str) -> Future[None]:
+        """停止自动排序。没有在跑也算成功。"""
+
+    def is_auto_sort_running(self, account_id: str) -> bool:
+        """同步方法，必须立刻返回。"""
+
+    # ---- 关键词自动回复（文字客服）----
+    def start_auto_reply(self, account_id: str, group: ReplyGroup) -> Future[None]:
+        """开始盯评论区，按话术组自动回复。开始前已有的评论不回复。重复调用会替换旧的。"""
+
+    def stop_auto_reply(self, account_id: str) -> Future[None]:
+        """停止自动回复。没有在跑也算成功。"""
+
+    def is_auto_reply_running(self, account_id: str) -> bool:
+        """同步方法，必须立刻返回。"""
+
+    # ---- 自动文字场控 ----
+    def start_auto_speech(self, account_id: str, group: SpeechGroup) -> Future[None]:
+        """按话术组的节奏在直播间发评论。Future 在循环开始后就完成。重复调用会替换旧的。"""
+
+    def stop_auto_speech(self, account_id: str) -> Future[None]:
+        """停止自动场控。没有在跑也算成功。"""
+
+    def is_auto_speech_running(self, account_id: str) -> bool:
+        """同步方法，必须立刻返回。"""

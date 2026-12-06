@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -35,7 +34,7 @@ from .. import __version__
 from ..automation.api import AutomationError, AutomationService, NotLoggedInError
 from ..config import Store
 from ..models import Account, BrowserKind, ProductSource
-from .indices import parse_indices
+from .pages import PopupPage, ReplyPage, SpeechPage
 from .tasks import LogBus, TaskRunner
 
 
@@ -97,12 +96,16 @@ class MainWindow(QMainWindow):
         body = QHBoxLayout()
         layout.addLayout(body, 1)
         nav = QListWidget()
-        nav.addItems(["直播账号与商品", "自动弹讲解", "关于"])
+        nav.addItems(["直播账号与商品", "商品弹窗", "智能文字客服", "自动文字场控", "关于"])
         nav.setFixedWidth(165)
         body.addWidget(nav)
         pages = QStackedWidget()
         body.addWidget(pages, 1)
-        for page in (self.live_page(), self.popup_page(), self.about_page()):
+        self.popup_page = PopupPage(self)
+        self.reply_page = ReplyPage(self)
+        self.speech_page = SpeechPage(self)
+        self.feature_pages = (self.popup_page, self.reply_page, self.speech_page)
+        for page in (self.live_page(), *self.feature_pages, self.about_page()):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -225,35 +228,6 @@ class MainWindow(QMainWindow):
             self.remove_button,
             self.explain_button,
         )
-        return page
-
-    def popup_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        form = QFormLayout()
-        layout.addLayout(form)
-        self.indices = QLineEdit(",".join(map(str, self.settings.auto_popup_indices)))
-        self.indices.setPlaceholderText("例如 1,3,5-8")
-        self.seconds = number(10, 3600)
-        self.seconds.setSuffix(" 秒")
-        self.seconds.setValue(self.settings.auto_popup_interval_sec)
-        self.indices.editingFinished.connect(self.save_popup_input)
-        self.seconds.valueChanged.connect(self.save_popup_input)
-        form.addRow("循环讲解商品序号", self.indices)
-        form.addRow("讲解间隔", self.seconds)
-        self.popup_status = QLabel()
-        layout.addWidget(self.popup_status)
-        row = QHBoxLayout()
-        layout.addLayout(row)
-        self.start_button = button(row, "开始", self.start_popup)
-        self.start_button.setProperty("primary", True)
-        self.stop_button = button(
-            row,
-            "停止",
-            lambda: self.submit(self.stop_button, self.service.stop_auto_popup, self.account_id),
-        )
-        row.addStretch()
-        layout.addStretch()
         return page
 
     def about_page(self):
@@ -381,10 +355,7 @@ class MainWindow(QMainWindow):
         def close(_=None):
             self.submit(self.delete_account_button, self.service.close_account, account_id, on_ok=remove)
 
-        if self.service.is_auto_popup_running(account_id):
-            self.submit(self.delete_account_button, self.service.stop_auto_popup, account_id, on_ok=close)
-        else:
-            close()
+        close()  # 关闭浏览器时会一并停止该账号的弹窗、排序、客服和场控
 
     def open_account(self):
         if not self.prompted_login:
@@ -456,32 +427,6 @@ class MainWindow(QMainWindow):
             on_ok=lambda count: self.append_log(f"{control.text()}完成，共 {count} 个。"),
         )
 
-    def save_popup_input(self):
-        text = self.indices.text()
-        try:
-            indices = parse_indices(text) if text.strip() else []
-        except ValueError:
-            indices = self.settings.auto_popup_indices
-        settings = replace(
-            self.settings, auto_popup_indices=indices, auto_popup_interval_sec=self.seconds.value()
-        )
-        return settings == self.settings or self.save_settings(settings)
-
-    def start_popup(self):
-        try:
-            indices = parse_indices(self.indices.text())
-        except ValueError as error:
-            self.report_error(AutomationError(str(error)))
-            return
-        if self.save_popup_input():
-            self.submit(
-                self.start_button,
-                self.service.start_auto_popup,
-                self.account_id,
-                indices,
-                self.seconds.value(),
-            )
-
     def refresh(self):
         account_id = self.account_id
         busy = bool(self.pending)
@@ -495,11 +440,8 @@ class MainWindow(QMainWindow):
             control.setEnabled(bool(account_id) and not busy)
         self.hide_button.setText("显示网页" if account_id in self.hidden else "隐藏网页")
 
-        running = bool(account_id and self.service.is_auto_popup_running(account_id))
-        self.popup_status.setText("● 运行中" if running else "● 已停止")
-        self.popup_status.setStyleSheet("color: #9BD0A6" if running else "color: #BDB1A3")
-        self.start_button.setEnabled(bool(account_id) and not running and not busy)
-        self.stop_button.setEnabled(running and not busy)
+        for page in self.feature_pages:
+            page.refresh(account_id, busy)
         minutes, seconds = divmod(int(monotonic() - self.started), 60)
         self.elapsed.setText(f"已运行 {minutes} 分 {seconds} 秒")
 
@@ -524,6 +466,12 @@ class MainWindow(QMainWindow):
             failed(error)
         else:
             self.tasks.run_task(future, finished, failed)
+
+    def closeEvent(self, event):
+        """关窗口时把各功能页上填的内容存下来，下次打开还在。"""
+        for page in self.feature_pages:
+            page.save()
+        super().closeEvent(event)
 
     def report_error(self, error):
         if isinstance(error, AutomationError):

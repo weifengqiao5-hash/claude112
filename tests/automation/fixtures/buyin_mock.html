@@ -48,6 +48,12 @@
     <span id="hint"></span>
   </div>
   <div id="liveList" aria-label="直播商品列表"></div>
+  <div id="liveStats"><span>在线人数</span> <b id="onlineCount">128</b></div>
+  <div id="commentPanel">
+    <div id="commentList"></div>
+    <input id="commentInput" type="text" placeholder="说点什么...">
+    <button type="button" id="sendComment">发送</button>
+  </div>
 </div>
 
 <div id="explainBanner" hidden></div>
@@ -117,6 +123,42 @@
     }[ch]));
   }
 
+  // 每个商品固定的模拟数据，按名字末尾的字母取，方便测试排序。
+  const METRICS = {
+    A: { price: "59.9", click: "3.1", sales: "1.2万", conv: "0.8" },
+    B: { price: "19.9", click: "8.5", sales: "3500", conv: "2.4" },
+    C: { price: "99", click: "1.2", sales: "2.5万", conv: "1.1" },
+    D: { price: "39", click: "5.0", sales: "800", conv: "3.9" },
+    E: { price: "9.9", click: "6.6", sales: "120", conv: "0.2" },
+    F: { price: "29", click: "4.4", sales: "6000", conv: "1.5" }
+  };
+  function metricsFor(name) {
+    return METRICS[name.trim().slice(-1)] || { price: "1", click: "1", sales: "1", conv: "1" };
+  }
+
+  const commentList = document.getElementById("commentList");
+  const commentInput = document.getElementById("commentInput");
+  window.__comments = [];
+  window.__addComment = function (nickname, content) {
+    window.__comments.push({ nickname: nickname, content: content });
+    const row = document.createElement("div");
+    row.className = "commentItem_mock";
+    row.innerHTML = '<span class="nickname">' + escapeHtml(nickname) + '：</span>' +
+      '<span class="content">' + escapeHtml(content) + '</span>';
+    commentList.appendChild(row);
+  };
+  window.__sent = [];
+  document.getElementById("sendComment").addEventListener("click", () => {
+    const text = commentInput.value.trim();
+    if (!text) { return; }
+    window.__sent.push(text);
+    window.__addComment("主播", text);
+    commentInput.value = "";
+  });
+  window.__liveOrder = () => liveProducts.map((p) => p.name);
+  window.__explaining = () => liveProducts.filter((p) => p.explaining).map((p) => p.name);
+  window.__explainCount = 0;
+
   function renderSource() {
     sourceList.innerHTML = "";
     for (const name of SOURCE_PRODUCTS[currentSource]) {
@@ -140,13 +182,17 @@
       const point = product.sellingPoint
         ? '<span class="sellingPoint">卖点：' + escapeHtml(product.sellingPoint) + '</span>'
         : "";
+      const m = product.metrics || {};
       row.innerHTML =
-        '<div class="goodsInfo"><span class="goodsName">' + escapeHtml(product.name) + '</span>' +
-        point + '</div>' +
+        '<div class="goodsInfo"><span class="goodsName goodsTitle">' + escapeHtml(product.name) + '</span>' +
+        point +
+        '<span class="goodsData"> ¥' + m.price + ' 曝光点击率 ' + m.click + '% 成交金额 ' + m.sales +
+        ' 曝光成交率 ' + m.conv + '%</span></div>' +
         '<div class="goodsAction_mock">' +
         '<button type="button" class="explainBtn">' + (product.explaining ? "取消讲解" : "讲解") + '</button>' +
         '<button type="button" class="deleteBtn">删除</button>' +
         '<button type="button" class="spBtn">卖点</button>' +
+        '<button type="button" class="pinBtn">置顶</button>' +
         '</div>';
       liveList.appendChild(row);
     });
@@ -156,6 +202,7 @@
     const wasExplaining = liveProducts[index].explaining;
     liveProducts.forEach((product) => { product.explaining = false; });
     if (!wasExplaining) {
+      window.__explainCount += 1;
       liveProducts[index].explaining = true;
       explainBanner.textContent = "正在讲解：" + liveProducts[index].name;
       explainBanner.hidden = false;
@@ -186,7 +233,7 @@
     const checked = Array.from(sourceList.querySelectorAll('input[type="checkbox"]:checked'))
       .map((box) => box.value);
     for (const name of checked) {
-      liveProducts.push({ name: name, sellingPoint: "", explaining: false });
+      liveProducts.push({ name: name, sellingPoint: "", explaining: false, metrics: metricsFor(name) });
     }
     addModal.hidden = true;
     sourceList.innerHTML = "";
@@ -204,6 +251,10 @@
     } else if (button.classList.contains("deleteBtn")) {
       pendingDelete = index;
       deleteModal.hidden = false;
+    } else if (button.classList.contains("pinBtn")) {
+      const [moved] = liveProducts.splice(index, 1);
+      liveProducts.unshift(moved);
+      renderLive();
     } else if (button.classList.contains("spBtn")) {
       pendingSellingPoint = index;
       sellingPointInput.value = liveProducts[index].sellingPoint;

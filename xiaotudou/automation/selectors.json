@@ -1,42 +1,150 @@
 {
-  "version": 1,
+  "version": 2,
   "verified": false,
   "说明": "巨量百应直播中控台的网址、按钮文字和页面元素。抖音改版时，把需要修改的项写进 数据目录/selectors.json 即可覆盖这里的同名项，不用重新打包。",
   "timeout_ms": 15000,
-  "click_delay_sec": [0.3, 0.8],
+  "click_delay_sec": [
+    0.3,
+    0.8
+  ],
   "urls": {
     "live_console": "https://buyin.jinritemai.com/dashboard/live/control",
-    "login_keywords": ["douyinec.com", "/mpa/account/login", "passport", "sso"]
+    "login_keywords": [
+      "douyinec.com",
+      "/mpa/account/login",
+      "passport",
+      "sso"
+    ]
   },
   "login": {
-    "indicator": {"text": "扫码登录"},
-    "logged_in_marker": {"css": "[class^=\"goodsPanel\"]"}
+    "indicator": {
+      "text": "扫码登录"
+    },
+    "logged_in_marker": {
+      "css": "[class^=\"goodsPanel\"]"
+    }
   },
   "add_product": {
-    "open_button": {"role": "button", "name_regex": "添加(直播)?商品"},
-    "dialog": {"role": "dialog", "text_regex": "添加"},
-    "source_tabs": {
-      "selection_cart": {"role": "tab", "name_regex": "选品车"},
-      "recent": {"role": "tab", "name_regex": "最近添加"},
-      "showcase": {"role": "tab", "name_regex": "橱窗"}
+    "open_button": {
+      "role": "button",
+      "name_regex": "添加(直播)?商品"
     },
-    "items": {"css": "div[class^=\"goodsItem\"]:visible"},
-    "item_checkbox": {"css": "input[type=\"checkbox\"]"},
-    "next_button": {"role": "button", "name_regex": "下一步"},
-    "confirm_button": {"role": "button", "name_regex": "确认添加|确定添加|确定"},
-    "success_toast": {"text": "添加成功"}
+    "dialog": {
+      "role": "dialog",
+      "text_regex": "添加"
+    },
+    "source_tabs": {
+      "selection_cart": {
+        "role": "tab",
+        "name_regex": "选品车"
+      },
+      "recent": {
+        "role": "tab",
+        "name_regex": "最近添加"
+      },
+      "showcase": {
+        "role": "tab",
+        "name_regex": "橱窗"
+      }
+    },
+    "items": {
+      "css": "div[class^=\"goodsItem\"]:visible"
+    },
+    "item_checkbox": {
+      "css": "input[type=\"checkbox\"]"
+    },
+    "next_button": {
+      "role": "button",
+      "name_regex": "下一步"
+    },
+    "confirm_button": {
+      "role": "button",
+      "name_regex": "确认添加|确定添加|确定"
+    },
+    "success_toast": {
+      "text": "添加成功"
+    }
   },
   "live_products": {
-    "items": {"css": "div[class^=\"goodsItem\"]:visible"},
-    "item_action_area": {"css": "div[class^=\"goodsAction\"]"},
-    "explain_button": {"css": "button", "text_regex": "讲解"},
+    "items": {
+      "css": "div[class^=\"goodsItem\"]:visible"
+    },
+    "item_action_area": {
+      "css": "div[class^=\"goodsAction\"]"
+    },
+    "explain_button": {
+      "css": "button",
+      "text_regex": "讲解"
+    },
     "explain_cancel_text": "取消讲解",
-    "delete_button": {"css": "button", "text_regex": "删除|移除|下架"},
-    "delete_dialog": {"role": "dialog"},
-    "delete_confirm_button": {"role": "button", "name_regex": "确定|确认|下架"},
-    "selling_point_button": {"css": "button", "text_regex": "卖点|编辑"},
-    "selling_point_input": {"placeholder_regex": "卖点"},
-    "selling_point_save": {"role": "button", "name_regex": "保存|确定"},
-    "selling_point_limit": 15
+    "delete_button": {
+      "css": "button",
+      "text_regex": "删除|移除|下架"
+    },
+    "delete_dialog": {
+      "role": "dialog"
+    },
+    "delete_confirm_button": {
+      "role": "button",
+      "name_regex": "确定|确认|下架"
+    },
+    "selling_point_button": {
+      "css": "button",
+      "text_regex": "卖点|编辑"
+    },
+    "selling_point_input": {
+      "placeholder_regex": "卖点"
+    },
+    "selling_point_save": {
+      "role": "button",
+      "name_regex": "保存|确定"
+    },
+    "selling_point_limit": 15,
+    "item_title": {
+      "css": "[class*=\"title\" i]"
+    },
+    "pin_button": {
+      "css": "button",
+      "text_regex": "^\\s*置顶\\s*$"
+    },
+    "more_button": {
+      "css": "button",
+      "text_regex": "^\\s*更多\\s*$"
+    },
+    "metrics": {
+      "price": "[¥￥]\\s*([0-9]+(?:\\.[0-9]+)?)",
+      "click_rate": "(?:曝光)?点击率[^0-9]{0,6}([0-9]+(?:\\.[0-9]+)?)",
+      "sales": "(?:成交金额|销售额|成交额|GMV)[^0-9]{0,6}([0-9]+(?:\\.[0-9]+)?\\s*万?)",
+      "conversion": "(?:曝光成交率|成交转化率|点击成交率|成交率)[^0-9]{0,6}([0-9]+(?:\\.[0-9]+)?)"
+    }
+  },
+  "comments": {
+    "说明": "直播中控台的评论区。智能客服读评论、自动场控和智能客服发评论都用这里。",
+    "items": {
+      "css": "[class*=\"commentItem\"]"
+    },
+    "nickname": {
+      "css": "[class*=\"nickname\" i]"
+    },
+    "content": {
+      "css": "[class*=\"content\" i]"
+    },
+    "input": {
+      "placeholder_regex": "说点什么|发评论|输入评论|评论"
+    },
+    "send_button": {
+      "role": "button",
+      "name_regex": "^\\s*发送\\s*$"
+    },
+    "max_length": 50,
+    "read_last": 30,
+    "poll_sec": 3
+  },
+  "live_stats": {
+    "说明": "场控话术里的 {人数}：先找到写着“在线人数”的元素，再用正则取数字。",
+    "online": {
+      "text_regex": "在线人数"
+    },
+    "online_regex": "在线人数[^0-9]{0,6}([0-9]+(?:\\.[0-9]+)?\\s*万?)"
   }
 }

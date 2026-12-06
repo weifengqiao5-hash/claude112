@@ -71,6 +71,13 @@ class Settings:
     auto_popup_interval_sec: int = 60  # 自动弹讲解的间隔（秒）
     auto_popup_indices: list[int] = field(default_factory=list)  # 自动弹讲解的商品序号（从 1 开始）
     hide_browser: bool = False  # 隐藏网页（浏览器窗口移到屏幕外）
+    # 下面几项保存各功能页面上填的内容，结构见 xiaotudou/features 里对应的 to_dict()
+    popup_form: dict[str, Any] = field(default_factory=dict)  # 商品弹窗页（单品 / 循环 / 自动过品）
+    sort_plan: dict[str, Any] = field(default_factory=dict)  # 商品自动排序（SortPlan）
+    reply_groups: list[dict[str, Any]] = field(default_factory=list)  # 文字客服话术组（ReplyGroup）
+    reply_group_index: int = 0
+    speech_groups: list[dict[str, Any]] = field(default_factory=list)  # 场控话术组（SpeechGroup）
+    speech_group_index: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
