@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPu
 from xiaotudou.automation.api import NotLoggedInError
 from xiaotudou.automation.fake import FakeAutomationService
 from xiaotudou.config import Store
+from xiaotudou.features.reply import ReplyRule
 from xiaotudou.models import BrowserKind
 from xiaotudou.ui.tasks import LogBus, TaskRunner
 from xiaotudou.ui.window import MainWindow
@@ -62,21 +63,58 @@ def test_live_workflow(qtbot, tmp_path, monkeypatch):
         qtbot.waitUntil(window.remove_button.isEnabled)
         assert confirmations == ["删除直播商品", "再次确认删除"] * 2
 
-        window.indices.setText("1,3-4")
-        window.seconds.setValue(10)
-        window.start_button.click()
-        qtbot.waitUntil(window.stop_button.isEnabled)
-        assert window.popup_status.text() == "● 运行中"
-        window.stop_button.click()
-        qtbot.waitUntil(window.start_button.isEnabled)
-        assert window.popup_status.text() == "● 已停止"
+        popup = window.popup_page
+        popup.seq_indices.setText("1 3-4")
+        popup.seq_min.setValue(10)
+        popup.seq_max.setValue(12)
+        popup.seq_button.click()
+        qtbot.waitUntil(popup.stop_button.isEnabled)
+        assert "自动过品" in popup.popup_status.text()
+        popup.single_index.setValue(2)
+        popup.single_button.click()
+        qtbot.waitUntil(lambda: "单品弹窗" in popup.popup_status.text())
+        popup.stop_button.click()
+        qtbot.waitUntil(lambda: not popup.stop_button.isEnabled() and popup.seq_button.isEnabled())
+        assert popup.popup_status.text() == "● 已停止"
+
+        popup.sort_lock.setChecked(True)
+        popup.sort_locked.setText("1 2")
+        popup.sort_button.click()
+        qtbot.waitUntil(lambda: popup.sort_button.text() == "停止自动排序")
+        popup.sort_button.click()
+        qtbot.waitUntil(lambda: popup.sort_button.text() == "开启自动排序")
+
+        reply = window.reply_page
+        reply.any_table.set_rules([])
+        reply.toggle_button.click()
+        qtbot.waitUntil(lambda: len(warnings) == 2)
+        assert "话术表是空的" in warnings[-1]
+        reply.any_table.add_row(ReplyRule("裙子", "裙子在3号链接", 3))
+        reply.toggle_button.click()
+        qtbot.waitUntil(lambda: reply.toggle_button.text() == "停止智能客服")
+        assert not reply.group_box.isEnabled()
+        reply.toggle_button.click()
+        qtbot.waitUntil(lambda: reply.toggle_button.text() == "开启智能客服")
+
+        speech = window.speech_page
+        speech.group_box.setCurrentIndex(1)
+        speech.lines.setPlainText("欢迎【宝宝们 家人们】\n现在是{时间}")
+        speech.toggle_button.click()
+        qtbot.waitUntil(lambda: "[模拟] 场控发言" in window.log.toPlainText())
+        speech.toggle_button.click()
+        qtbot.waitUntil(lambda: speech.toggle_button.text() == "开启自动场控")
 
         reopened = MainWindow(Store(tmp_path), service, bus)
         qtbot.addWidget(reopened)
         assert reopened.account_id == account.id
         assert reopened.browsers.checkedButton().text() == "Edge"
-        assert reopened.indices.text() == "1,3,4"
-        assert reopened.seconds.value() == 10
+        assert reopened.popup_page.seq_indices.text() == "1 3 4"
+        assert reopened.popup_page.seq_max.value() == 12
+        assert reopened.popup_page.single_index.value() == 2
+        assert reopened.popup_page.sort_locked.text() == "1 2"
+        assert reopened.reply_page.collect().any_rules[-1] == ReplyRule("裙子", "裙子在3号链接", 3)
+        assert reopened.speech_page.current == 1
+        assert reopened.speech_page.lines.toPlainText() == "欢迎【宝宝们 家人们】\n现在是{时间}"
     finally:
         service.shutdown()
 
