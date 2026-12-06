@@ -1,6 +1,6 @@
 [project]
 name = "xiaotudou"
-version = "0.1.0"
+version = "0.2.0"
 description = "小土豆：抖音直播带货辅助工具（自用）"
 requires-python = ">=3.11"
 
